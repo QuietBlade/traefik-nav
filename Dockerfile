@@ -2,7 +2,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 COPY . .
 RUN npm run build
@@ -24,8 +24,10 @@ ENV GOOGLE_SEARCH="https://www.google.com/search?q={query}"
 ENV BING_SEARCH="https://www.bing.com/search?q={query}"
 ENV BAIDU_SEARCH="https://www.baidu.com/s?wd={query}"
 
-COPY package.json package-lock.json* ./
-RUN npm install --omit=dev && npm cache clean --force
+COPY package.json ./
+RUN node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('package.json',JSON.stringify({name:p.name,version:p.version,type:'module',dependencies:{dotenv:p.dependencies.dotenv,express:p.dependencies.express,yaml:p.dependencies.yaml}},null,2))" \
+  && npm install --omit=dev --no-audit --no-fund \
+  && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
