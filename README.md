@@ -1,11 +1,174 @@
-<div align="center">
+# TraefikNav
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+轻量级 Docker + Traefik 自动扫描导航页。后端通过原生 Unix Socket 直接读取 `docker.sock` 解析容器的 Traefik Host 规则，并支持挂载兼容 [Homepage Bookmarks](https://gethomepage.dev/configs/bookmarks/) 格式的 `/data/bookmarks.yml` 自定义书签。无数据库、无图标外链请求、极简暗色终端风格。
 
-  <h1>Built with AI Studio</h2>
+项目根目录已包含 `Dockerfile` 与 `docker-compose.yml`，可直接构建并以 Docker 容器运行。
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 快速部署
 
-</div>
+### 方式一：使用 Docker Compose（推荐）
+
+1. 按需编辑当前目录下的 `bookmarks.yml`（如果不需要自定义书签，可以删除对应的挂载行，程序在 `/data/bookmarks.yml` 不存在时会自动忽略）。
+2. 构建并启动服务：
+
+```bash
+docker compose up -d --build
+```
+
+3. 访问 `http://你的服务器IP:3000`。
+
+示例 `docker-compose.yml`：
+
+```yaml
+services:
+  traefiknav:
+    build: .
+    container_name: traefiknav
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    # 所有环境变量均有默认值；如需自定义，请参考下方「环境变量」说明
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./bookmarks.yml:/data/bookmarks.yml:ro
+```
+
+### 方式二：直接使用 Dockerfile 构建运行
+
+```bash
+# 构建镜像
+docker build -t traefiknav:latest .
+
+# 运行容器（含自定义书签）
+docker run -d \
+  --name traefiknav \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro" \
+  traefiknav:latest
+```
+
+如果不需要自定义书签，去掉 `-v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro"` 即可。
+
+---
+
+## 需要挂载的文件
+
+| 容器内路径 | 宿主机路径示例 | 权限 | 是否必需 | 说明 |
+| --- | --- | --- | --- | --- |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | 只读 (`ro`) | 是 | 用于实时扫描运行中容器的 Traefik 标签，应用不会执行任何容器写操作 |
+| `/data/bookmarks.yml` | `./bookmarks.yml` | 只读 (`ro`) | 否 | 固定读取路径；文件不存在时自动忽略，修改文件后刷新页面或点击「刷新」即生效，无需重启容器 |
+
+---
+
+## 环境变量
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3000` | 服务监听端口 |
+| `TZ` | `UTC` | 容器时区（镜像已内置 `tzdata`），页面右上角/摘要栏实时时间会按此时区以 `yyyy-MM-dd HH:mm:ss` 每秒刷新（如 `Asia/Shanghai`） |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine Unix Socket 文件路径 |
+| `DEFAULT_SCHEME` | `https` | 为自动扫描到的 Traefik 域名拼接的默认协议，可选 `https` 或 `http` |
+| `DEFAULT_PORT` | 空（不追加端口） | 可选自定义端口（`1`–`65535`），例如设为 `5443` 后会自动生成 `https://{host}:5443`（标准端口 `80`/`443` 或域名自带端口时不会重复拼接） |
+| `EXCLUDE_SERVICE` | 空（不排除） | 需要排除的 Traefik 路由名，多个用英文逗号分隔，匹配 `traefik.http.routers.{service_name}.rule`（例如 `traefiknav,dashboard`） |
+| `DEFAULT_SEARCH` | `google` | 默认搜索引擎，可选 `google`、`bing`、`baidu` |
+| `GOOGLE_SEARCH` | `https://www.google.com/search?q={query}` | 自定义 Google 搜索 URL 模板，必须使用 `http://` 或 `https://` 并包含 `{query}` 占位符 |
+| `BING_SEARCH` | `https://www.bing.com/search?q={query}` | 自定义 Bing 搜索 URL 模板，规则同上 |
+| `BAIDU_SEARCH` | `https://www.baidu.com/s?wd={query}` | 自定义 Baidu 搜索 URL 模板，规则同上 |
+
+> 书签文件路径已固定为 `/data/bookmarks.yml`，无需通过环境变量配置。
+
+---
+
+## 自定义书签（`/data/bookmarks.yml`）
+
+书签格式兼容 [Homepage Bookmarks](https://gethomepage.dev/configs/bookmarks/)。前端采用只读纯文字展示，支持以下字段：
+
+- `abbr`：可选，简短前缀（最多保留 4 个字符），以纯文字等宽风格显示在名称前。
+- `href`：必填，目标链接（仅允许 `http://` 和 `https://` 协议）。
+- `description`：可选，描述文本；省略时自动提取 `href` 的主机名显示。
+- `icon`：若配置文件中包含该字段会自动忽略，以保证零外部图片请求与加载速度。
+
+示例 `bookmarks.yml`：
+
+```yaml
+---
+- Developer:
+    - GitHub:
+        - abbr: GH
+        - href: https://github.com/
+        - description: Code hosting and repositories
+    - Cloudflare:
+        - abbr: CF
+        - href: https://dash.cloudflare.com/
+        - description: DNS, tunnels, and zero trust
+
+- Reference:
+    - Traefik Docs:
+        - abbr: TR
+        - href: https://doc.traefik.io/traefik/
+        - description: Router rules and middleware guide
+    - MDN Web Docs:
+        - abbr: MD
+        - href: https://developer.mozilla.org/
+```
+
+---
+
+## Traefik 标签识别与自动分组
+
+应用会自动扫描运行中容器上符合 `traefik.http.routers.<name>.rule` 的标签，提取 `Host(...)` 中的域名：
+
+```yaml
+services:
+  wechat:
+    image: your-image
+    labels:
+      - "traefik.http.routers.wechat.rule=Host(`wechat.dns.yuanzhangzcc.com`)"
+```
+
+- **卡片名称**：提取自路由名 `<name>`，例如上例会显示为 `wechat`，链接为 `https://wechat.dns.yuanzhangzcc.com`。
+- **多域名支持**：支持单条规则内的多个 Host（例如 `Host(\`a.example.com\`, \`b.example.com\`)` 或 `Host(...) || Host(...)`），并自动按域名去重。
+- **跳过规则**：设置了 `traefik.enable=false` 的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如排除导航页自身的 `traefik.http.routers.traefiknav.rule`）。
+- **自动分组优先级**：
+  1. `traefiknav.group` 标签
+  2. `homepage.group` 标签
+  3. `com.docker.compose.project`（Docker Compose 项目名）
+  4. 以上均无时归入「其他服务」
+
+---
+
+## 快捷操作
+
+- 打开页面后搜索框自动聚焦，可直接输入筛选或搜索。
+- 也可随时按 `/` 或 `⌘K` / `Ctrl+K` 重新聚焦搜索框。
+- 搜索框内支持切换 `Google`、`Bing`、`Baidu` 搜索引擎；无本地匹配时直接按 `Enter` 搜索，有本地匹配时按 `Shift+Enter`（或 `⌘/Ctrl+Enter`）直接使用所选搜索引擎在新标签页搜索。
+- 按 `↑` / `↓` 在匹配入口与网页搜索之间移动选中项，按 `Enter` 在新标签页打开，按 `Esc` 清空或退出搜索。
+- 点击右上角「刷新」会跳过短缓存并立即重新读取 `docker.sock` 与 `/data/bookmarks.yml`。
+
+---
+
+## 通过 GitHub Actions 构建并推送到 GHCR
+
+项目已内置 `.github/workflows/docker-publish.yml`，推送代码到 `main` / `master` 分支（或手动在 Actions 页面点击 Run workflow）后会自动构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送到 `ghcr.io/<你的用户名>/<仓库名>:latest`（无需额外配置 Secret，直接使用内置 `GITHUB_TOKEN`）。
+
+首次推送前请确认仓库设置：**Settings → Actions → General → Workflow permissions** 选择 **Read and write permissions**。
+
+推送完成后，如希望免登录拉取镜像，在 GitHub 仓库右侧 **Packages** 中进入该镜像，打开 **Package settings → Change visibility** 改为 **Public**，然后即可直接使用：
+
+```yaml
+services:
+  traefiknav:
+    image: ghcr.io/<你的用户名>/<仓库名>:latest
+    container_name: traefiknav
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./bookmarks.yml:/data/bookmarks.yml:ro
+```
+

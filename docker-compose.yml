@@ -1,0 +1,11 @@
+services:
+  traefiknav:
+    build: .
+    container_name: traefiknav
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    # 所有环境变量均有默认值；如需自定义（如端口、排除服务、搜索引擎），请参考 README.md
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./bookmarks.yml:/data/bookmarks.yml:ro

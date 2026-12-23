@@ -1,0 +1,40 @@
+---
+# 示例配置（兼容 https://gethomepage.dev/configs/bookmarks/ 格式）
+# 在 Docker 部署时可通过 ./bookmarks.yml:/data/bookmarks.yml:ro 只读挂载（文件不存在时自动忽略）
+
+- Developer:
+    - GitHub:
+        - abbr: GH
+        - href: https://github.com/
+        - description: Code hosting and repositories
+    - Cloudflare:
+        - abbr: CF
+        - href: https://dash.cloudflare.com/
+        - description: DNS, tunnels, and zero trust
+    - Tailscale:
+        - abbr: TS
+        - href: https://login.tailscale.com/admin/machines
+        - description: Private mesh network console
+
+- Reference:
+    - Traefik Docs:
+        - abbr: TR
+        - href: https://doc.traefik.io/traefik/
+        - description: Router rules and middleware guide
+    - Homepage Bookmarks:
+        - abbr: HP
+        - href: https://gethomepage.dev/configs/bookmarks/
+        - description: YAML bookmark format specification
+    - MDN Web Docs:
+        - abbr: MD
+        - href: https://developer.mozilla.org/
+
+- Tools:
+    - CyberChef:
+        - abbr: CC
+        - href: https://gchq.github.io/CyberChef/
+        - description: Encoding, hashing, and data inspection
+    - Crontab Guru:
+        - abbr: CR
+        - href: https://crontab.guru/
+        - description: Cron schedule expression editor
