@@ -19,7 +19,8 @@ function isSafeHttpUrl(url: string): boolean {
 
 export function NavCard({ item, query, isKeyboardActive }: NavCardProps) {
   const safeHref = isSafeHttpUrl(item.href) ? item.href : '#';
-  const secondaryText = item.source === 'docker' ? item.host : item.description;
+  const secondaryText =
+    item.source === 'docker' ? item.description || item.host : item.description;
 
   return (
     <a

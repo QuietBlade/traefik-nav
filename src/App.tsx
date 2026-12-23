@@ -49,7 +49,10 @@ function matchesQuery(item: NavItem, groupName: string, lowerQuery: string): boo
   if (item.name.toLowerCase().includes(lowerQuery)) return true;
   if (groupName.toLowerCase().includes(lowerQuery)) return true;
   if (item.source === 'docker') {
-    return item.host.toLowerCase().includes(lowerQuery);
+    return (
+      item.host.toLowerCase().includes(lowerQuery) ||
+      (item.description ? item.description.toLowerCase().includes(lowerQuery) : false)
+    );
   }
   return (
     item.description.toLowerCase().includes(lowerQuery) ||

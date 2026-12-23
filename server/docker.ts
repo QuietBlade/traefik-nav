@@ -12,7 +12,7 @@ interface DockerContainerSummary {
 const ROUTER_RULE_REGEX = /^traefik\.http\.routers\.([^.]+)\.rule$/;
 const HOST_CLAUSE_REGEX = /Host\(([^)]+)\)/gi;
 const HOST_VALUE_REGEX = /[`"']([^`"']+)[`"']/g;
-const FALLBACK_GROUP = '其他服务';
+const DEFAULT_GROUP = 'traefik';
 
 export function normalizeScheme(value: string | undefined): 'http' | 'https' {
   return value?.trim().toLowerCase() === 'http' ? 'http' : 'https';
@@ -82,18 +82,30 @@ export function extractHostsFromRule(rule: string): string[] {
   return hosts;
 }
 
-function resolveGroup(labels: Record<string, string>): string {
-  const candidates = [
-    labels['traefiknav.group'],
-    labels['homepage.group'],
-    labels['com.docker.compose.project'],
-  ];
+export function parseCustomHref(
+  raw: string | undefined,
+): { displayHost: string; href: string } | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
 
-  for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (trimmed) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const pathPart = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    return {
+      displayHost: `${parsed.host}${pathPart}${parsed.search}`,
+      href: parsed.toString(),
+    };
+  } catch {
+    return null;
   }
-  return FALLBACK_GROUP;
+}
+
+function resolveGroup(labels: Record<string, string>): string {
+  const trimmed = labels['homepage.group']?.trim();
+  return trimmed || DEFAULT_GROUP;
 }
 
 export function parseContainersToGroups(
@@ -114,6 +126,9 @@ export function parseContainersToGroups(
     }
 
     const group = resolveGroup(labels);
+    const customName = labels['homepage.name']?.trim() || undefined;
+    const customDescription = labels['homepage.description']?.trim() || undefined;
+    const customAddress = parseCustomHref(labels['homepage.href']);
 
     const sortedLabelKeys = Object.keys(labels).sort((a, b) => a.localeCompare(b));
     for (const key of sortedLabelKeys) {
@@ -130,13 +145,15 @@ export function parseContainersToGroups(
         if (seenHosts.has(host)) continue;
         seenHosts.add(host);
 
-        const { displayHost, href } = buildServiceAddress(host, scheme, defaultPort);
+        const { displayHost, href } =
+          customAddress ?? buildServiceAddress(host, scheme, defaultPort);
 
         const item: ServiceItem = {
-          id: `docker:${routerName}:${displayHost}`,
-          name: routerName,
+          id: `docker:${routerName}:${host}`,
+          name: customName ?? routerName,
           host: displayHost,
           href,
+          ...(customDescription ? { description: customDescription } : {}),
           group,
           source: 'docker',
         };
@@ -157,8 +174,8 @@ export function parseContainersToGroups(
   }));
 
   groups.sort((a, b) => {
-    if (a.name === FALLBACK_GROUP) return 1;
-    if (b.name === FALLBACK_GROUP) return -1;
+    if (a.name === DEFAULT_GROUP) return -1;
+    if (b.name === DEFAULT_GROUP) return 1;
     return a.name.localeCompare(b.name);
   });
 
