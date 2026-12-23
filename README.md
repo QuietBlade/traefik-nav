@@ -8,13 +8,15 @@
 
 ## 快速部署
 
+镜像地址：`ghcr.io/quietblade/traefik-nav:latest`
+
 ### 方式一：使用 Docker Compose（推荐）
 
 1. 按需编辑当前目录下的 `bookmarks.yml`（如果不需要自定义书签，可以删除对应的挂载行，程序在 `/data/bookmarks.yml` 不存在时会自动忽略）。
-2. 构建并启动服务：
+2. 启动服务：
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 3. 访问 `http://你的服务器IP:3000`。
@@ -24,18 +26,37 @@ docker compose up -d --build
 ```yaml
 services:
   traefiknav:
-    build: .
+    image: ghcr.io/quietblade/traefik-nav:latest
     container_name: traefiknav
     restart: unless-stopped
     ports:
       - "3000:3000"
-    # 所有环境变量均有默认值；如需自定义，请参考下方「环境变量」说明
+    environment:
+      TZ: Asia/Shanghai
+    # 其他环境变量均有默认值；如需自定义，请参考下方「环境变量」说明
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./bookmarks.yml:/data/bookmarks.yml:ro
 ```
 
-### 方式二：直接使用 Dockerfile 构建运行
+### 方式二：使用 `docker run`
+
+```bash
+docker pull ghcr.io/quietblade/traefik-nav:latest
+
+docker run -d \
+  --name traefiknav \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e TZ=Asia/Shanghai \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro" \
+  ghcr.io/quietblade/traefik-nav:latest
+```
+
+如果不需要自定义书签，去掉 `-v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro"` 即可。
+
+### 方式三：本地从源码编译构建
 
 ```bash
 # 构建镜像
@@ -46,12 +67,11 @@ docker run -d \
   --name traefiknav \
   --restart unless-stopped \
   -p 3000:3000 \
+  -e TZ=Asia/Shanghai \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro" \
   traefiknav:latest
 ```
-
-如果不需要自定义书签，去掉 `-v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro"` 即可。
 
 ---
 
@@ -153,22 +173,8 @@ services:
 
 ## 通过 GitHub Actions 构建并推送到 GHCR
 
-项目已内置 `.github/workflows/docker-publish.yml`，推送代码到 `main` / `master` 分支（或手动在 Actions 页面点击 Run workflow）后会自动构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送到 `ghcr.io/<你的用户名>/<仓库名>:latest`（无需额外配置 Secret，直接使用内置 `GITHUB_TOKEN`）。
+项目已内置 `.github/workflows/docker-publish.yml`，推送代码到 `main` / `master` 分支（或手动在 Actions 页面点击 Run workflow）后会自动构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送到 `ghcr.io/quietblade/traefik-nav:latest`（Fork 到自己仓库后会自动推送到对应的 `ghcr.io/<你的用户名>/<仓库名>:latest`，无需额外配置 Secret，直接使用内置 `GITHUB_TOKEN`）。
 
 首次推送前请确认仓库设置：**Settings → Actions → General → Workflow permissions** 选择 **Read and write permissions**。
 
-推送完成后，如希望免登录拉取镜像，在 GitHub 仓库右侧 **Packages** 中进入该镜像，打开 **Package settings → Change visibility** 改为 **Public**，然后即可直接使用：
-
-```yaml
-services:
-  traefiknav:
-    image: ghcr.io/<你的用户名>/<仓库名>:latest
-    container_name: traefiknav
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./bookmarks.yml:/data/bookmarks.yml:ro
-```
-
+推送完成后，如希望免登录拉取镜像，在 GitHub 仓库右侧 **Packages** 中进入该镜像，打开 **Package settings → Change visibility** 改为 **Public**，然后即可使用 `docker compose up -d` 或 `docker run` 直接拉取运行。

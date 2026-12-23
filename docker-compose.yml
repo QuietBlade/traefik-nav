@@ -1,6 +1,6 @@
 services:
   traefiknav:
-    build: .
+    image: ghcr.io/quietblade/traefik-nav:latest
     container_name: traefiknav
     restart: unless-stopped
     ports:
