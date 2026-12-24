@@ -11,6 +11,7 @@ interface DockerContainerSummary {
 
 const ROUTER_RULE_REGEX = /^traefik\.http\.routers\.([^.]+)\.rule$/;
 const HOST_CLAUSE_REGEX = /Host\(([^)]+)\)/gi;
+const PATH_CLAUSE_REGEX = /Path(?:Prefix)?\(([^)]+)\)/gi;
 const HOST_VALUE_REGEX = /[`"']([^`"']+)[`"']/g;
 const DEFAULT_GROUP = 'traefik';
 
@@ -42,12 +43,14 @@ export function buildServiceAddress(
   host: string,
   scheme: 'http' | 'https',
   defaultPort: string | null,
+  pathSuffix = '',
 ): { displayHost: string; href: string } {
   const hasExplicitPort = /:\d+$/.test(host);
   const isStandardPort =
     (scheme === 'https' && defaultPort === '443') || (scheme === 'http' && defaultPort === '80');
-  const displayHost =
+  const hostWithPort =
     !hasExplicitPort && defaultPort && !isStandardPort ? `${host}:${defaultPort}` : host;
+  const displayHost = `${hostWithPort}${pathSuffix}`;
 
   return {
     displayHost,
@@ -82,6 +85,27 @@ export function extractHostsFromRule(rule: string): string[] {
   return hosts;
 }
 
+export function extractPathFromRule(rule: string): string {
+  PATH_CLAUSE_REGEX.lastIndex = 0;
+
+  let clauseMatch: RegExpExecArray | null;
+  while ((clauseMatch = PATH_CLAUSE_REGEX.exec(rule)) !== null) {
+    const inside = clauseMatch[1];
+    HOST_VALUE_REGEX.lastIndex = 0;
+    let valueMatch: RegExpExecArray | null;
+    while ((valueMatch = HOST_VALUE_REGEX.exec(inside)) !== null) {
+      const candidate = valueMatch[1].trim();
+      if (!candidate.startsWith('/') || /[\s\\?#]/.test(candidate)) continue;
+      if (candidate === '/') return '';
+      return candidate.length > 1 && candidate.endsWith('/')
+        ? candidate.slice(0, -1)
+        : candidate;
+    }
+  }
+
+  return '';
+}
+
 export function parseCustomHref(
   raw: string | undefined,
 ): { displayHost: string; href: string } | null {
@@ -108,14 +132,20 @@ function resolveGroup(labels: Record<string, string>): string {
   return trimmed || DEFAULT_GROUP;
 }
 
+interface SortableServiceItem {
+  item: ServiceItem;
+  baseHost: string;
+  hasPath: boolean;
+}
+
 export function parseContainersToGroups(
   containers: DockerContainerSummary[],
   scheme: 'http' | 'https',
   defaultPort: string | null = null,
   excludeServices: Set<string> = new Set(),
 ): NavGroup<ServiceItem>[] {
-  const seenHosts = new Set<string>();
-  const groupMap = new Map<string, ServiceItem[]>();
+  const seenKeys = new Set<string>();
+  const groupMap = new Map<string, SortableServiceItem[]>();
 
   for (const container of containers) {
     const labels = container.Labels;
@@ -141,15 +171,19 @@ export function parseContainersToGroups(
       if (excludeServices.has(routerName.toLowerCase())) continue;
 
       const hosts = extractHostsFromRule(ruleValue);
+      const pathSuffix = extractPathFromRule(ruleValue);
+      const hasPath = pathSuffix.length > 0;
+
       for (const host of hosts) {
-        if (seenHosts.has(host)) continue;
-        seenHosts.add(host);
+        const dedupeKey = `${routerName.toLowerCase()}:${host}:${pathSuffix}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
 
         const { displayHost, href } =
-          customAddress ?? buildServiceAddress(host, scheme, defaultPort);
+          customAddress ?? buildServiceAddress(host, scheme, defaultPort, pathSuffix);
 
         const item: ServiceItem = {
-          id: `docker:${routerName}:${host}`,
+          id: `docker:${routerName}:${host}${pathSuffix}`,
           name: customName ?? routerName,
           host: displayHost,
           href,
@@ -158,20 +192,43 @@ export function parseContainersToGroups(
           source: 'docker',
         };
 
+        const entry: SortableServiceItem = { item, baseHost: host, hasPath };
         const existing = groupMap.get(group);
         if (existing) {
-          existing.push(item);
+          existing.push(entry);
         } else {
-          groupMap.set(group, [item]);
+          groupMap.set(group, [entry]);
         }
       }
     }
   }
 
-  const groups: NavGroup<ServiceItem>[] = Array.from(groupMap.entries()).map(([name, items]) => ({
-    name,
-    items: items.sort((a, b) => a.name.localeCompare(b.name) || a.host.localeCompare(b.host)),
-  }));
+  const groups: NavGroup<ServiceItem>[] = Array.from(groupMap.entries()).map(([name, entries]) => {
+    const hostPrimaryName = new Map<string, string>();
+    for (const entry of entries) {
+      const current = hostPrimaryName.get(entry.baseHost);
+      const candidate = entry.item.name.toLowerCase();
+      if (!current || candidate.localeCompare(current) < 0) {
+        hostPrimaryName.set(entry.baseHost, candidate);
+      }
+    }
+
+    const sortedItems = entries
+      .sort((a, b) => {
+        const primaryA = hostPrimaryName.get(a.baseHost) ?? a.item.name.toLowerCase();
+        const primaryB = hostPrimaryName.get(b.baseHost) ?? b.item.name.toLowerCase();
+        if (primaryA !== primaryB) return primaryA.localeCompare(primaryB);
+        if (a.baseHost !== b.baseHost) return a.baseHost.localeCompare(b.baseHost);
+        if (a.hasPath !== b.hasPath) return a.hasPath ? 1 : -1;
+        return a.item.name.localeCompare(b.item.name) || a.item.host.localeCompare(b.item.host);
+      })
+      .map((entry) => entry.item);
+
+    return {
+      name,
+      items: sortedItems,
+    };
+  });
 
   groups.sort((a, b) => {
     if (a.name === DEFAULT_GROUP) return -1;

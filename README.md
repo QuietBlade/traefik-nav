@@ -160,8 +160,8 @@ services:
 
 - **卡片名称与描述**：默认提取路由名 `<name>` 与域名；配置 `homepage.name` 可覆盖标题，配置 `homepage.description` 可覆盖第二行副标题（未设置 `homepage.href` 时默认跳转 `https://<host>`）。
 - **自定义标签说明**：统一使用容器级标签 `homepage.group`、`homepage.name`、`homepage.description`、`homepage.href`（请勿在 `traefik.http.routers.*` 下添加自定义字段，Traefik Docker Provider 会报 `field not found` 并导致该容器路由解析失败）。`homepage.href` 仅允许 `http://` 或 `https://`，格式非法时会自动回退为 Traefik 域名地址。
-- **多域名支持**：支持单条规则内的多个 Host（例如 `Host(\`a.example.com\`, \`b.example.com\`)` 或 `Host(...) || Host(...)`），并自动按域名去重。
-- **跳过规则**：设置了 `traefik.enable=false` 的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如排除导航页自身的 `traefik.http.routers.traefiknav.rule`）。
+- **多域名与同域名多路由支持**：支持单条规则内的多个 Host（例如 `Host(\`a.example.com\`, \`b.example.com\`)` 或 `Host(...) || Host(...)`）。同一域名下存在多个路由（如 `aria` 与 `aria-rpc`）时都会保留展示；不含 `Path` / `PathPrefix` 的主路由会优先排在前面，带 `Path` / `PathPrefix` 的规则会自动拼接路径显示（例如 `/jsonrpc`）。
+- **跳过规则**：设置了 `traefik.enable=false` 的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如 `EXCLUDE_SERVICE=traefiknav,aria-rpc`）。
 - **自动分组优先级**：
   1. `homepage.group` 标签
   2. 默认统一归入 `traefik` 分组（不会按 Compose 项目名拆分成零散小分组）
