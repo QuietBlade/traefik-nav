@@ -4,7 +4,23 @@
 @theme {
   --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
 
+:root {
+  color-scheme: light;
+  --color-canvas: #F6F8FA;
+  --color-surface: #FFFFFF;
+  --color-surface-hover: #F0F3F6;
+  --color-border-subtle: #D8DEE4;
+  --color-border-strong: #AFB8C1;
+  --color-text-primary: #1F2328;
+  --color-text-secondary: #57606A;
+  --color-text-muted: #6E7781;
+  --color-accent: #0284C7;
+}
+
+.dark {
+  color-scheme: dark;
   --color-canvas: #0A0C10;
   --color-surface: #11151C;
   --color-surface-hover: #161B24;
@@ -21,7 +37,6 @@
     background-color: var(--color-canvas);
     color: var(--color-text-primary);
     font-family: var(--font-sans);
-    color-scheme: dark;
     scroll-behavior: smooth;
   }
 
@@ -31,6 +46,7 @@
     background-color: var(--color-canvas);
     color: var(--color-text-primary);
     letter-spacing: 0.01em;
+    transition: background-color 160ms ease, color 160ms ease;
   }
 
   @media (prefers-reduced-motion: reduce) {

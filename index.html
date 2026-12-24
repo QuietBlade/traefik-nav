@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,6 +9,29 @@
     <meta property="og:description" content="轻量级 Docker + Traefik 自动扫描导航页，支持 Homepage bookmarks.yml 只读挂载。" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F6F8FA" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0A0C10" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TraefikNav" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script>
+      (function () {
+        var saved = null;
+        try {
+          saved = window.localStorage.getItem('theme');
+        } catch (e) {}
+        var isDark =
+          saved === 'dark'
+            ? true
+            : saved === 'light'
+              ? false
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.classList.toggle('dark', isDark);
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -16,7 +39,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0A0C10] text-[#E6EDF3] antialiased selection:bg-[#38BDF8]/25 selection:text-[#E6EDF3]">
+  <body class="bg-[#F6F8FA] text-[#1F2328] dark:bg-[#0A0C10] dark:text-[#E6EDF3] antialiased selection:bg-[#0284C7]/20 selection:text-[#1F2328] dark:selection:bg-[#38BDF8]/25 dark:selection:text-[#E6EDF3]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

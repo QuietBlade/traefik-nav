@@ -19,7 +19,9 @@ export function HighlightText({ text, query }: HighlightTextProps) {
   return (
     <>
       {before}
-      <mark className="bg-[#38BDF8]/20 text-[#E6EDF3] rounded-[2px] px-0.5">{match}</mark>
+      <mark className="rounded-[2px] bg-[#0284C7]/15 px-0.5 text-[#1F2328] dark:bg-[#38BDF8]/20 dark:text-[#E6EDF3]">
+        {match}
+      </mark>
       {after}
     </>
   );

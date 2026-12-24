@@ -1,6 +1,6 @@
 # TraefikNav
 
-轻量级 Docker + Traefik 自动扫描导航页。后端通过原生 Unix Socket 直接读取 `docker.sock` 解析容器的 Traefik Host 规则，并支持挂载兼容 [Homepage Bookmarks](https://gethomepage.dev/configs/bookmarks/) 格式的 `/data/bookmarks.yml` 自定义书签。无数据库、无图标外链请求、极简暗色终端风格。
+轻量级 Docker + Traefik 自动扫描导航页。后端通过原生 Unix Socket 直接读取 `docker.sock` 解析容器的 Traefik Host 规则，并支持挂载兼容 [Homepage Bookmarks](https://gethomepage.dev/configs/bookmarks/) 格式的 `/data/bookmarks.yml` 自定义书签。无数据库、无图标外链请求，极简终端风格并跟随浏览器自动切换亮暗主题。
 
 项目根目录已包含 `Dockerfile` 与 `docker-compose.yml`，可直接构建并以 Docker 容器运行。
 
@@ -80,7 +80,7 @@ docker run -d \
 | 容器内路径 | 宿主机路径示例 | 权限 | 是否必需 | 说明 |
 | --- | --- | --- | --- | --- |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | 只读 (`ro`) | 是 | 用于实时扫描运行中容器的 Traefik 标签，应用不会执行任何容器写操作 |
-| `/data/bookmarks.yml` | `./bookmarks.yml` | 只读 (`ro`) | 否 | 固定读取路径；文件不存在时自动忽略，修改文件后刷新页面或点击「刷新」即生效，无需重启容器 |
+| `/data/bookmarks.yml` | `./bookmarks.yml` | 只读 (`ro`) | 否 | 固定读取路径；文件不存在时自动忽略，修改文件后等待页面自动刷新（5 秒）即生效，无需重启容器 |
 
 ---
 
@@ -147,7 +147,7 @@ services:
   wechat:
     image: your-image
     labels:
-      - "traefik.http.routers.wechat.rule=Host(`wechat.dns.yuanzhangzcc.com`)"
+      - "traefik.http.routers.wechat.rule=Host(`wechat.example.com`)"
       # 可选：自定义分组（未设置时默认归入 traefik 分组）
       - "homepage.group=测试分组"
       # 可选：自定义显示名称（未设置时默认使用路由名）
@@ -174,7 +174,18 @@ services:
 - 也可随时按 `/` 或 `⌘K` / `Ctrl+K` 重新聚焦搜索框。
 - 搜索框内支持切换 `Google`、`Bing`、`Baidu` 搜索引擎；无本地匹配时直接按 `Enter` 搜索，有本地匹配时按 `Shift+Enter`（或 `⌘/Ctrl+Enter`）直接使用所选搜索引擎在新标签页搜索。
 - 按 `↑` / `↓` 在匹配入口与网页搜索之间移动选中项，按 `Enter` 在新标签页打开，按 `Esc` 清空或退出搜索。
-- 点击右上角「刷新」会跳过短缓存并立即重新读取 `docker.sock` 与 `/data/bookmarks.yml`。
+- 页面每 5 秒自动静默刷新一次数据（标签页切到后台时暂停，切回前台时立即同步）。
+- 页面默认跟随浏览器 `prefers-color-scheme` 自动切换白天 / 暗黑模式，也可点击右上角按钮手动切换并记住当前选择。
+
+---
+
+## 安装为 Chrome Web 应用（PWA）
+
+应用已内置 Web App Manifest、Service Worker 与桌面/任务栏图标，支持作为独立窗口（`standalone`，无地址栏）安装运行：
+
+- **安装方式**：在 **HTTPS** 或 `localhost` 环境下用 Chrome / Edge 打开页面后，当浏览器判定可安装时，右上角主题开关左侧会出现一个精简下载图标按钮，点击即可安装；也可使用浏览器地址栏自带的安装图标。
+- **离线可用**：Service Worker 会预缓存静态资源，并以 `NetworkFirst`（3 秒超时）策略缓存最近一次 `/api/dashboard` 列表；断网或后端重启期间仍可打开并展示最近一次缓存内容，顶部会提示离线状态，恢复联网后自动重新同步。
+- **自动更新**：服务部署新版本后，`sw.js` 与 `manifest.webmanifest` 以 `no-cache` 返回，浏览器会自动拉取更新。
 
 ---
 

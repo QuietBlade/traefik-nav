@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowUpRight, Search, X } from 'lucide-react';
 import { EmptySetupState } from './components/EmptySetupState.tsx';
 import { NavCard } from './components/NavCard.tsx';
+import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SkeletonGrid } from './components/SkeletonGrid.tsx';
+import { ThemeSwitch } from './components/ThemeSwitch.tsx';
+import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import type {
   BookmarkItem,
   DashboardPayload,
@@ -20,6 +23,23 @@ interface UnifiedGroup {
   name: string;
   kind: 'docker' | 'bookmark';
   items: NavItem[];
+}
+
+const AUTO_REFRESH_INTERVAL_MS = 5000;
+const THEME_STORAGE_KEY = 'theme';
+
+function getInitialIsDark(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+  } catch {
+    // Ignore storage access errors
+  }
+  return typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : true;
 }
 
 const FALLBACK_SEARCH_ENGINES: SearchEngineConfig[] = [
@@ -120,7 +140,6 @@ function openNavItemById(id: string): void {
 export default function App() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SourceFilter>('all');
@@ -130,43 +149,120 @@ export default function App() {
   const [dismissedWarnings, setDismissedWarnings] = useState<string[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isDark, setIsDark] = useState<boolean>(getInitialIsDark);
+  const isOnline = useOnlineStatus();
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const webSearchAnchorRef = useRef<HTMLAnchorElement>(null);
+  const isFetchingRef = useRef(false);
+  const wasOfflineRef = useRef(false);
 
-  const loadDashboard = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) {
-      setRefreshing(true);
-    }
-    setError(null);
+  const loadDashboard = useCallback(
+    async (options: { forceRefresh?: boolean; silent?: boolean } = {}) => {
+      const { forceRefresh = false, silent = false } = options;
+      if (isFetchingRef.current && silent) return;
+      isFetchingRef.current = true;
 
-    try {
-      const endpoint = forceRefresh ? '/api/dashboard?refresh=1' : '/api/dashboard';
-      const response = await fetch(endpoint, { cache: 'no-store' });
-      if (!response.ok) {
-        throw new Error(`请求失败（HTTP ${response.status}）`);
+      if (!silent) {
+        setError(null);
       }
-      const payload = (await response.json()) as DashboardPayload;
-      const serverMs = new Date(payload.updatedAt).getTime();
-      if (!Number.isNaN(serverMs)) {
-        const localNow = Date.now();
-        setClockOffsetMs(serverMs - localNow);
-        setNowMs(localNow);
-      }
-      setData(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '无法加载导航数据');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
 
+      try {
+        const endpoint = forceRefresh ? '/api/dashboard?refresh=1' : '/api/dashboard';
+        const response = await fetch(endpoint, { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error(`请求失败（HTTP ${response.status}）`);
+        }
+        const payload = (await response.json()) as DashboardPayload;
+        const serverMs = new Date(payload.updatedAt).getTime();
+        if (!Number.isNaN(serverMs)) {
+          const localNow = Date.now();
+          setClockOffsetMs(serverMs - localNow);
+          setNowMs(localNow);
+        }
+        setData(payload);
+        setError(null);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : '无法加载导航数据');
+        }
+      } finally {
+        isFetchingRef.current = false;
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Initial load + 5-second automatic background refresh
   useEffect(() => {
-    void loadDashboard(false);
+    void loadDashboard();
+
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) return;
+      void loadDashboard({ silent: true });
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadDashboard({ silent: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [loadDashboard]);
 
-  // Apply env-configured default_search once payload arrives
+  // Refresh immediately when connectivity returns after being offline
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true;
+      return;
+    }
+    if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      void loadDashboard({ silent: true });
+    }
+  }, [isOnline, loadDashboard]);
+
+  // Sync .dark class with state and follow browser theme when no manual override is saved
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [isDark]);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      try {
+        const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+        if (saved === 'dark' || saved === 'light') return;
+      } catch {
+        // Ignore storage access errors
+      }
+      setIsDark(event.matches);
+    };
+
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  const handleToggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light');
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  };
+
+  // Apply env-configured DEFAULT_SEARCH once payload arrives
   useEffect(() => {
     if (data && !hasInitializedEngine) {
       setSelectedEngine(data.defaultSearch);
@@ -368,13 +464,13 @@ export default function App() {
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0A0C10] text-[#E6EDF3]">
+    <div className="flex min-h-screen flex-col bg-[#F6F8FA] text-[#1F2328] dark:bg-[#0A0C10] dark:text-[#E6EDF3]">
       {/* Strictly 3-zone top bar */}
-      <header className="border-b border-[#1E2430] bg-[#0A0C10]/95 backdrop-blur-sm sticky top-0 z-20">
+      <header className="sticky top-0 z-20 border-b border-[#D8DEE4] bg-[#F6F8FA]/95 backdrop-blur-sm dark:border-[#1E2430] dark:bg-[#0A0C10]/95">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between gap-8 px-4 sm:px-6">
           <a
             href="/"
-            className="font-sans text-base font-semibold tracking-tight text-[#E6EDF3] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#38BDF8] rounded"
+            className="shrink-0 whitespace-nowrap rounded font-sans text-base font-semibold tracking-tight text-[#1F2328] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0284C7] dark:text-[#E6EDF3] dark:focus-visible:ring-[#38BDF8]"
           >
             TraefikNav
           </a>
@@ -388,15 +484,17 @@ export default function App() {
                   type="button"
                   onClick={() => setFilter(tab.id)}
                   className={[
-                    'relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#E6EDF3]',
-                    isActive ? 'text-[#E6EDF3]' : 'text-[#8B949E] hover:text-[#E6EDF3]',
+                    'relative shrink-0 cursor-pointer whitespace-nowrap py-1 text-sm font-medium transition-colors focus-visible:outline-none',
+                    isActive
+                      ? 'text-[#1F2328] dark:text-[#E6EDF3]'
+                      : 'text-[#57606A] hover:text-[#1F2328] dark:text-[#8B949E] dark:hover:text-[#E6EDF3]',
                   ].join(' ')}
                 >
                   {tab.label}
                   {isActive ? (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-0 -bottom-[15px] h-[1px] bg-[#38BDF8]"
+                      className="absolute inset-x-0 -bottom-[15px] h-[1px] bg-[#0284C7] dark:bg-[#38BDF8]"
                     />
                   ) : null}
                 </button>
@@ -404,26 +502,21 @@ export default function App() {
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => void loadDashboard(true)}
-            disabled={refreshing || loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#1E2430] bg-[#11151C] px-3 text-xs font-medium text-[#E6EDF3] transition-colors hover:border-[#334155] hover:bg-[#161B24] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#38BDF8]"
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={`h-3.5 w-3.5 text-[#8B949E] ${refreshing ? 'animate-spin' : ''}`}
-            />
-            <span>刷新</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton />
+            <ThemeSwitch isDark={isDark} onToggle={handleToggleTheme} />
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 pb-14 sm:px-6">
         {/* Search & Summary Bar */}
         <div className="space-y-3">
-          <div className="flex items-center gap-2 sm:gap-3 rounded-lg border border-[#1E2430] bg-[#11151C] px-3.5 transition-colors focus-within:border-[#38BDF8]">
-            <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[#656D76]" />
+          <div className="flex items-center gap-2 rounded-lg border border-[#D8DEE4] bg-[#FFFFFF] px-3.5 transition-colors focus-within:border-[#0284C7] sm:gap-3 dark:border-[#1E2430] dark:bg-[#11151C] dark:focus-within:border-[#38BDF8]">
+            <Search
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-[#6E7781] dark:text-[#656D76]"
+            />
             <input
               ref={searchInputRef}
               type="text"
@@ -433,7 +526,7 @@ export default function App() {
               onKeyDown={handleSearchKeyDown}
               placeholder={`筛选入口或使用 ${activeEngine.label} 搜索...`}
               aria-label="搜索服务、书签或使用搜索引擎"
-              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-sm text-[#E6EDF3] placeholder:font-sans placeholder:text-[#656D76] focus:outline-none"
+              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-sm text-[#1F2328] placeholder:font-sans placeholder:text-[#6E7781] focus:outline-none dark:text-[#E6EDF3] dark:placeholder:text-[#656D76]"
             />
             {query ? (
               <button
@@ -444,12 +537,12 @@ export default function App() {
                   searchInputRef.current?.focus();
                 }}
                 aria-label="清空搜索"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-[#8B949E] hover:text-[#E6EDF3] cursor-pointer"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded text-[#57606A] hover:text-[#1F2328] dark:text-[#8B949E] dark:hover:text-[#E6EDF3]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             ) : (
-              <span className="hidden shrink-0 font-mono text-[11px] text-[#656D76] md:inline whitespace-nowrap">
+              <span className="hidden shrink-0 whitespace-nowrap font-mono text-[11px] text-[#6E7781] md:inline dark:text-[#656D76]">
                 / 或 ⌘K
               </span>
             )}
@@ -457,7 +550,7 @@ export default function App() {
             <div
               role="group"
               aria-label="搜索引擎"
-              className="hidden sm:flex shrink-0 items-center gap-0.5 rounded-md border border-[#1E2430] bg-[#0A0C10] p-0.5"
+              className="hidden shrink-0 items-center gap-0.5 rounded-md border border-[#D8DEE4] bg-[#F6F8FA] p-0.5 sm:flex dark:border-[#1E2430] dark:bg-[#0A0C10]"
             >
               {searchEngines.map((engine) => {
                 const isSelected = engine.id === activeEngine.id;
@@ -467,10 +560,10 @@ export default function App() {
                     type="button"
                     onClick={() => handleSelectEngine(engine.id)}
                     className={[
-                      'rounded px-2 py-1 font-mono text-[11px] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#38BDF8]',
+                      'shrink-0 cursor-pointer whitespace-nowrap rounded px-2 py-1 font-mono text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#38BDF8]',
                       isSelected
-                        ? 'bg-[#1E2430] text-[#E6EDF3]'
-                        : 'text-[#656D76] hover:text-[#8B949E]',
+                        ? 'bg-[#FFFFFF] text-[#1F2328] shadow-xs dark:bg-[#1E2430] dark:text-[#E6EDF3] dark:shadow-none'
+                        : 'text-[#6E7781] hover:text-[#57606A] dark:text-[#656D76] dark:hover:text-[#8B949E]',
                     ].join(' ')}
                   >
                     {engine.label}
@@ -481,11 +574,7 @@ export default function App() {
           </div>
 
           {/* Mobile search engine switcher */}
-          <div
-            role="group"
-            aria-label="搜索引擎"
-            className="flex sm:hidden items-center gap-1"
-          >
+          <div role="group" aria-label="搜索引擎" className="flex items-center gap-1 sm:hidden">
             {searchEngines.map((engine) => {
               const isSelected = engine.id === activeEngine.id;
               return (
@@ -494,10 +583,10 @@ export default function App() {
                   type="button"
                   onClick={() => handleSelectEngine(engine.id)}
                   className={[
-                    'rounded-md px-2.5 py-1 font-mono text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                    'shrink-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-mono text-xs transition-colors',
                     isSelected
-                      ? 'bg-[#1E2430] text-[#E6EDF3]'
-                      : 'text-[#656D76] hover:text-[#8B949E]',
+                      ? 'bg-[#E5EBF0] text-[#1F2328] dark:bg-[#1E2430] dark:text-[#E6EDF3]'
+                      : 'text-[#6E7781] hover:text-[#57606A] dark:text-[#656D76] dark:hover:text-[#8B949E]',
                   ].join(' ')}
                 >
                   {engine.label}
@@ -514,40 +603,44 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               className={[
-                'nav-card flex items-center justify-between gap-4 rounded-lg border px-4 py-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#38BDF8]',
+                'nav-card flex items-center justify-between gap-4 rounded-lg border px-4 py-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#38BDF8]',
                 isWebSearchActive
-                  ? 'border-[#38BDF8] bg-[#161B24] text-[#E6EDF3]'
-                  : 'border-[#1E2430] bg-[#11151C] text-[#8B949E] hover:border-[#334155] hover:bg-[#161B24] hover:text-[#E6EDF3]',
+                  ? 'border-[#0284C7] bg-[#F0F3F6] text-[#1F2328] dark:border-[#38BDF8] dark:bg-[#161B24] dark:text-[#E6EDF3]'
+                  : 'border-[#D8DEE4] bg-[#FFFFFF] text-[#57606A] hover:border-[#AFB8C1] hover:bg-[#F0F3F6] hover:text-[#1F2328] dark:border-[#1E2430] dark:bg-[#11151C] dark:text-[#8B949E] dark:hover:border-[#334155] dark:hover:bg-[#161B24] dark:hover:text-[#E6EDF3]',
               ].join(' ')}
             >
               <span className="truncate">
-                使用 <span className="font-mono text-[#E6EDF3]">{activeEngine.label}</span> 搜索{' '}
-                <span className="font-mono text-[#E6EDF3]">“{trimmedQuery}”</span>
+                使用 <span className="font-mono text-[#1F2328] dark:text-[#E6EDF3]">{activeEngine.label}</span> 搜索{' '}
+                <span className="font-mono text-[#1F2328] dark:text-[#E6EDF3]">“{trimmedQuery}”</span>
               </span>
-              <span className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] text-[#656D76] whitespace-nowrap">
-                <span>
-                  {flatVisibleItems.length === 0 ? 'Enter' : 'Shift+Enter'}
-                </span>
+              <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-[11px] text-[#6E7781] dark:text-[#656D76]">
+                <span>{flatVisibleItems.length === 0 ? 'Enter' : 'Shift+Enter'}</span>
                 <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
               </span>
             </a>
           ) : null}
 
           {/* Unboxed metadata summary line */}
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-[#8B949E]">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-[#57606A] dark:text-[#8B949E]">
             <div className="flex flex-wrap items-center gap-2 tabular-nums">
               {data ? (
                 <>
                   <span>
-                    <span className="font-mono text-[#E6EDF3]">{totalServices}</span> 个服务
+                    <span className="font-mono text-[#1F2328] dark:text-[#E6EDF3]">
+                      {totalServices}
+                    </span>{' '}
+                    个服务
                   </span>
-                  <span aria-hidden="true" className="text-[#334155]">
+                  <span aria-hidden="true" className="text-[#AFB8C1] dark:text-[#334155]">
                     ·
                   </span>
                   <span>
-                    <span className="font-mono text-[#E6EDF3]">{totalBookmarks}</span> 个书签
+                    <span className="font-mono text-[#1F2328] dark:text-[#E6EDF3]">
+                      {totalBookmarks}
+                    </span>{' '}
+                    个书签
                   </span>
-                  <span aria-hidden="true" className="text-[#334155]">
+                  <span aria-hidden="true" className="text-[#AFB8C1] dark:text-[#334155]">
                     ·
                   </span>
                   <span className="font-mono tabular-nums">
@@ -566,7 +659,7 @@ export default function App() {
                     key={group.key}
                     type="button"
                     onClick={() => scrollToGroup(group.key)}
-                    className="font-mono text-xs text-[#8B949E] hover:text-[#E6EDF3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="shrink-0 cursor-pointer whitespace-nowrap font-mono text-xs text-[#57606A] transition-colors hover:text-[#1F2328] dark:text-[#8B949E] dark:hover:text-[#E6EDF3]"
                   >
                     {group.name}
                   </button>
@@ -576,17 +669,27 @@ export default function App() {
           </div>
         </div>
 
+        {/* Offline cache notice */}
+        {!isOnline ? (
+          <div
+            role="status"
+            className="mt-5 flex items-center justify-between gap-4 rounded-lg border border-[#D8DEE4] bg-[#FFFFFF] px-4 py-2.5 text-xs text-[#57606A] dark:border-[#1E2430] dark:bg-[#11151C] dark:text-[#8B949E]"
+          >
+            <span>当前离线，正在展示最近缓存列表</span>
+          </div>
+        ) : null}
+
         {/* Inline error notice */}
         {error ? (
           <div
             role="alert"
-            className="mt-5 flex items-center justify-between gap-4 rounded-lg border border-red-500/30 bg-red-950/20 px-4 py-2.5 text-xs text-red-200"
+            className="mt-5 flex items-center justify-between gap-4 rounded-lg border border-red-500/30 bg-red-50 px-4 py-2.5 text-xs text-red-800 dark:bg-red-950/20 dark:text-red-200"
           >
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => void loadDashboard(true)}
-              className="font-medium text-[#E6EDF3] underline underline-offset-4 hover:text-[#38BDF8] whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => void loadDashboard({ forceRefresh: true })}
+              className="shrink-0 cursor-pointer whitespace-nowrap font-medium text-[#1F2328] underline underline-offset-4 hover:text-[#0284C7] dark:text-[#E6EDF3] dark:hover:text-[#38BDF8]"
             >
               重试
             </button>
@@ -601,14 +704,14 @@ export default function App() {
               return (
                 <div
                   key={warningKey}
-                  className="flex items-center justify-between gap-4 rounded-lg border border-[#1E2430] bg-[#11151C] px-4 py-2.5 text-xs text-[#8B949E]"
+                  className="flex items-center justify-between gap-4 rounded-lg border border-[#D8DEE4] bg-[#FFFFFF] px-4 py-2.5 text-xs text-[#57606A] dark:border-[#1E2430] dark:bg-[#11151C] dark:text-[#8B949E]"
                 >
                   <span>{warning.message}</span>
                   <button
                     type="button"
                     onClick={() => setDismissedWarnings((prev) => [...prev, warningKey])}
                     aria-label="关闭提示"
-                    className="text-[#656D76] hover:text-[#E6EDF3] shrink-0 cursor-pointer"
+                    className="shrink-0 cursor-pointer text-[#6E7781] hover:text-[#1F2328] dark:text-[#656D76] dark:hover:text-[#E6EDF3]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -625,8 +728,8 @@ export default function App() {
           ) : !hasAnyData && !error ? (
             <EmptySetupState />
           ) : visibleGroups.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-[#1E2430] bg-[#11151C] px-6 py-12 text-center">
-              <p className="text-sm text-[#8B949E]">
+            <div className="flex flex-col items-center justify-center rounded-lg border border-[#D8DEE4] bg-[#FFFFFF] px-6 py-12 text-center dark:border-[#1E2430] dark:bg-[#11151C]">
+              <p className="text-sm text-[#57606A] dark:text-[#8B949E]">
                 {trimmedQuery
                   ? `没有匹配 “${trimmedQuery}” 的本地入口，可直接按 Enter 使用 ${activeEngine.label} 搜索`
                   : '当前分类下暂无条目'}
@@ -634,7 +737,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="mt-4 rounded-md border border-[#1E2430] bg-[#0A0C10] px-4 py-1.5 text-xs font-medium text-[#E6EDF3] transition-colors hover:border-[#334155] whitespace-nowrap cursor-pointer"
+                className="mt-4 cursor-pointer whitespace-nowrap rounded-md border border-[#D8DEE4] bg-[#F6F8FA] px-4 py-1.5 text-xs font-medium text-[#1F2328] transition-colors hover:border-[#AFB8C1] dark:border-[#1E2430] dark:bg-[#0A0C10] dark:text-[#E6EDF3] dark:hover:border-[#334155]"
               >
                 清除筛选
               </button>
@@ -644,8 +747,8 @@ export default function App() {
               {filteredServiceGroups.length > 0 ? (
                 <div className="space-y-8">
                   {filter === 'all' && filteredBookmarkGroups.length > 0 ? (
-                    <div className="border-b border-[#1E2430] pb-2">
-                      <h2 className="text-xs font-medium tracking-wide text-[#8B949E]">
+                    <div className="border-b border-[#D8DEE4] pb-2 dark:border-[#1E2430]">
+                      <h2 className="text-xs font-medium tracking-wide text-[#57606A] dark:text-[#8B949E]">
                         Traefik 服务
                       </h2>
                     </div>
@@ -658,13 +761,13 @@ export default function App() {
                       className="scroll-mt-20 space-y-3"
                     >
                       <div className="flex items-baseline gap-2">
-                        <h3 className="font-mono text-sm font-medium text-[#E6EDF3]">
+                        <h3 className="font-mono text-sm font-medium text-[#1F2328] dark:text-[#E6EDF3]">
                           {group.name}
                         </h3>
-                        <span aria-hidden="true" className="text-xs text-[#334155]">
+                        <span aria-hidden="true" className="text-xs text-[#AFB8C1] dark:text-[#334155]">
                           ·
                         </span>
-                        <span className="font-mono text-xs text-[#656D76] tabular-nums">
+                        <span className="font-mono text-xs tabular-nums text-[#6E7781] dark:text-[#656D76]">
                           {group.items.length}
                         </span>
                       </div>
@@ -688,8 +791,10 @@ export default function App() {
               {filteredBookmarkGroups.length > 0 ? (
                 <div className="space-y-8">
                   {filter === 'all' && filteredServiceGroups.length > 0 ? (
-                    <div className="border-b border-[#1E2430] pb-2">
-                      <h2 className="text-xs font-medium tracking-wide text-[#8B949E]">书签</h2>
+                    <div className="border-b border-[#D8DEE4] pb-2 dark:border-[#1E2430]">
+                      <h2 className="text-xs font-medium tracking-wide text-[#57606A] dark:text-[#8B949E]">
+                        书签
+                      </h2>
                     </div>
                   ) : null}
 
@@ -700,11 +805,13 @@ export default function App() {
                       className="scroll-mt-20 space-y-3"
                     >
                       <div className="flex items-baseline gap-2">
-                        <h3 className="text-sm font-medium text-[#E6EDF3]">{group.name}</h3>
-                        <span aria-hidden="true" className="text-xs text-[#334155]">
+                        <h3 className="text-sm font-medium text-[#1F2328] dark:text-[#E6EDF3]">
+                          {group.name}
+                        </h3>
+                        <span aria-hidden="true" className="text-xs text-[#AFB8C1] dark:text-[#334155]">
                           ·
                         </span>
-                        <span className="font-mono text-xs text-[#656D76] tabular-nums">
+                        <span className="font-mono text-xs tabular-nums text-[#6E7781] dark:text-[#656D76]">
                           {group.items.length}
                         </span>
                       </div>
@@ -728,18 +835,6 @@ export default function App() {
           )}
         </div>
       </main>
-
-      <footer className="border-t border-[#1E2430] mt-12">
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-[#656D76] sm:px-6">
-          <span className="font-mono">
-            默认协议 {data?.defaultScheme ?? 'https'}://
-            {data?.defaultPort ? `{host}:${data.defaultPort}` : ''}
-          </span>
-          {data?.bookmarksSource ? (
-            <span>书签只读挂载自 {data.bookmarksSource}</span>
-          ) : null}
-        </div>
-      </footer>
     </div>
   );
 }
