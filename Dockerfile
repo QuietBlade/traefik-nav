@@ -23,6 +23,10 @@ ENV DEFAULT_SEARCH=google
 ENV GOOGLE_SEARCH="https://www.google.com/search?q={query}"
 ENV BING_SEARCH="https://www.bing.com/search?q={query}"
 ENV BAIDU_SEARCH="https://www.baidu.com/s?wd={query}"
+ENV ICONS_DIR=/data/icons
+ENV ICON_SYNC_INTERVAL_HOURS=24
+
+RUN mkdir -p /data/icons
 
 COPY package.json ./
 RUN node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('package.json',JSON.stringify({name:p.name,version:p.version,type:'module',dependencies:{dotenv:p.dependencies.dotenv,express:p.dependencies.express,yaml:p.dependencies.yaml}},null,2))" \

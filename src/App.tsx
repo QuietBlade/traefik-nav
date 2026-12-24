@@ -396,6 +396,8 @@ export default function App() {
       if (webSearchUrl) {
         event.preventDefault();
         webSearchAnchorRef.current?.click();
+        setQuery('');
+        setActiveIndex(-1);
       }
       return;
     }
@@ -414,6 +416,8 @@ export default function App() {
         if (webSearchUrl) {
           event.preventDefault();
           webSearchAnchorRef.current?.click();
+          setQuery('');
+          setActiveIndex(-1);
         }
         return;
       }
@@ -423,6 +427,8 @@ export default function App() {
       if (targetItem) {
         event.preventDefault();
         openNavItemById(targetItem.id);
+        setQuery('');
+        setActiveIndex(-1);
       }
     }
   };

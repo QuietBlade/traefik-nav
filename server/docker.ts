@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import { normalizeIconSpec } from './icons.ts';
 import type { NavGroup, ServiceItem } from '../src/types.ts';
 
 interface DockerContainerSummary {
@@ -13,6 +14,7 @@ const ROUTER_RULE_REGEX = /^traefik\.http\.routers\.([^.]+)\.rule$/;
 const HOST_CLAUSE_REGEX = /Host\(([^)]+)\)/gi;
 const PATH_CLAUSE_REGEX = /Path(?:Prefix)?\(([^)]+)\)/gi;
 const HOST_VALUE_REGEX = /[`"']([^`"']+)[`"']/g;
+const GROUP_ORDER_REGEX = /^(\d+)\.(.*)$/;
 const DEFAULT_GROUP = 'traefik';
 
 export function normalizeScheme(value: string | undefined): 'http' | 'https' {
@@ -127,15 +129,50 @@ export function parseCustomHref(
   }
 }
 
-function resolveGroup(labels: Record<string, string>): string {
-  const trimmed = labels['homepage.group']?.trim();
-  return trimmed || DEFAULT_GROUP;
+export interface ParsedGroup {
+  name: string;
+  order: number | null;
+  isDefault: boolean;
+}
+
+export function parseGroupLabel(raw: string | undefined): ParsedGroup {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return { name: DEFAULT_GROUP, order: null, isDefault: true };
+  }
+
+  const orderMatch = GROUP_ORDER_REGEX.exec(trimmed);
+  if (orderMatch) {
+    const order = Number.parseInt(orderMatch[1], 10);
+    const rest = orderMatch[2].trim();
+    if (!rest || rest === DEFAULT_GROUP) {
+      return { name: DEFAULT_GROUP, order: null, isDefault: true };
+    }
+    return { name: rest, order, isDefault: false };
+  }
+
+  if (trimmed === DEFAULT_GROUP) {
+    return { name: DEFAULT_GROUP, order: null, isDefault: true };
+  }
+
+  return { name: trimmed, order: null, isDefault: false };
+}
+
+function compareGroupNames(a: string, b: string): number {
+  return a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
 }
 
 interface SortableServiceItem {
   item: ServiceItem;
   baseHost: string;
   hasPath: boolean;
+}
+
+interface GroupBucket {
+  name: string;
+  order: number | null;
+  isDefault: boolean;
+  entries: SortableServiceItem[];
 }
 
 export function parseContainersToGroups(
@@ -145,7 +182,7 @@ export function parseContainersToGroups(
   excludeServices: Set<string> = new Set(),
 ): NavGroup<ServiceItem>[] {
   const seenKeys = new Set<string>();
-  const groupMap = new Map<string, SortableServiceItem[]>();
+  const groupMap = new Map<string, GroupBucket>();
 
   for (const container of containers) {
     const labels = container.Labels;
@@ -155,9 +192,10 @@ export function parseContainersToGroups(
       continue;
     }
 
-    const group = resolveGroup(labels);
+    const parsedGroup = parseGroupLabel(labels['homepage.group']);
     const customName = labels['homepage.name']?.trim() || undefined;
     const customDescription = labels['homepage.description']?.trim() || undefined;
+    const customIcon = normalizeIconSpec(labels['homepage.icon']);
     const customAddress = parseCustomHref(labels['homepage.href']);
 
     const sortedLabelKeys = Object.keys(labels).sort((a, b) => a.localeCompare(b));
@@ -188,22 +226,44 @@ export function parseContainersToGroups(
           host: displayHost,
           href,
           ...(customDescription ? { description: customDescription } : {}),
-          group,
+          ...(customIcon ? { icon: customIcon } : {}),
+          group: parsedGroup.name,
           source: 'docker',
         };
 
         const entry: SortableServiceItem = { item, baseHost: host, hasPath };
-        const existing = groupMap.get(group);
+        const existing = groupMap.get(parsedGroup.name);
         if (existing) {
-          existing.push(entry);
+          existing.entries.push(entry);
+          if (!existing.isDefault && parsedGroup.order !== null) {
+            existing.order =
+              existing.order === null ? parsedGroup.order : Math.min(existing.order, parsedGroup.order);
+          }
         } else {
-          groupMap.set(group, [entry]);
+          groupMap.set(parsedGroup.name, {
+            name: parsedGroup.name,
+            order: parsedGroup.isDefault ? null : parsedGroup.order,
+            isDefault: parsedGroup.isDefault,
+            entries: [entry],
+          });
         }
       }
     }
   }
 
-  const groups: NavGroup<ServiceItem>[] = Array.from(groupMap.entries()).map(([name, entries]) => {
+  const sortedBuckets = Array.from(groupMap.values()).sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
+    const aHasOrder = a.order !== null;
+    const bHasOrder = b.order !== null;
+    if (aHasOrder !== bHasOrder) return aHasOrder ? -1 : 1;
+    if (a.order !== null && b.order !== null && a.order !== b.order) {
+      return a.order - b.order;
+    }
+    return compareGroupNames(a.name, b.name);
+  });
+
+  const groups: NavGroup<ServiceItem>[] = sortedBuckets.map((bucket) => {
+    const entries = bucket.entries;
     const hostPrimaryName = new Map<string, string>();
     for (const entry of entries) {
       const current = hostPrimaryName.get(entry.baseHost);
@@ -225,15 +285,9 @@ export function parseContainersToGroups(
       .map((entry) => entry.item);
 
     return {
-      name,
+      name: bucket.name,
       items: sortedItems,
     };
-  });
-
-  groups.sort((a, b) => {
-    if (a.name === DEFAULT_GROUP) return -1;
-    if (b.name === DEFAULT_GROUP) return 1;
-    return a.name.localeCompare(b.name);
   });
 
   return groups;

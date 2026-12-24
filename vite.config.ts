@@ -71,6 +71,20 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/api\/icons\/.+$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'local-icons-cache',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

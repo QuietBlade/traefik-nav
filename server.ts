@@ -12,6 +12,11 @@ import {
   parseExcludeServices,
   socketExists,
 } from './server/docker.ts';
+import {
+  buildIconResponseHeaders,
+  IconCacheService,
+  parseSyncIntervalHours,
+} from './server/icons.ts';
 import { resolveDefaultSearch, resolveSearchEngines } from './server/search.ts';
 import type { DashboardPayload, DashboardWarning } from './src/types.ts';
 
@@ -25,11 +30,29 @@ const DEFAULT_PORT = normalizePort(process.env.DEFAULT_PORT);
 const EXCLUDE_SERVICES = parseExcludeServices(process.env.EXCLUDE_SERVICE);
 const DEFAULT_SEARCH = resolveDefaultSearch(process.env);
 const SEARCH_ENGINES = resolveSearchEngines(process.env);
+const ICONS_DIR = process.env.ICONS_DIR?.trim() || '/data/icons';
+const ICON_SYNC_INTERVAL_HOURS = parseSyncIntervalHours(process.env.ICON_SYNC_INTERVAL_HOURS);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const CACHE_TTL_MS = 2000;
 
+const iconService = new IconCacheService({
+  iconsDir: ICONS_DIR,
+  syncIntervalHours: ICON_SYNC_INTERVAL_HOURS,
+});
+
 let cachedPayload: DashboardPayload | null = null;
 let cachedAt = 0;
+let lastKnownIconSpecs: string[] = [];
+
+function collectIconSpecs(serviceGroups: DashboardPayload['serviceGroups']): string[] {
+  const specs = new Set<string>();
+  for (const group of serviceGroups) {
+    for (const item of group.items) {
+      if (item.icon) specs.add(item.icon);
+    }
+  }
+  return Array.from(specs);
+}
 
 async function buildDashboardPayload(): Promise<DashboardPayload> {
   const warnings: DashboardWarning[] = [];
@@ -102,12 +125,33 @@ async function startServer() {
       const payload = await buildDashboardPayload();
       cachedPayload = payload;
       cachedAt = now;
+      lastKnownIconSpecs = collectIconSpecs(payload.serviceGroups);
       res.setHeader('Cache-Control', 'no-store');
       res.json(payload);
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : '加载导航数据失败',
       });
+    }
+  });
+
+  app.get('/api/icons/:spec', async (req, res) => {
+    try {
+      const asset = await iconService.resolveIcon(req.params.spec);
+      if (!asset) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).end();
+        return;
+      }
+
+      const headers = buildIconResponseHeaders(asset);
+      for (const [key, value] of Object.entries(headers)) {
+        res.setHeader(key, value);
+      }
+      res.status(200).send(asset.buffer);
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).end();
     }
   });
 
@@ -141,6 +185,41 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`TraefikNav listening on http://0.0.0.0:${PORT} (${IS_PRODUCTION ? 'production' : 'development'})`);
+
+    if (iconService.isOutboundEnabled()) {
+      // Non-blocking startup sync for explicitly configured homepage.icon entries
+      void (async () => {
+        try {
+          const payload = await buildDashboardPayload();
+          cachedPayload = payload;
+          cachedAt = Date.now();
+          lastKnownIconSpecs = collectIconSpecs(payload.serviceGroups);
+          if (lastKnownIconSpecs.length > 0) {
+            await iconService.syncIcons(lastKnownIconSpecs);
+          }
+        } catch {
+          // Never block or crash server on startup icon sync errors
+        }
+      })();
+
+      const intervalMs = iconService.getSyncIntervalMs();
+      if (intervalMs > 0) {
+        const timer = setInterval(() => {
+          void (async () => {
+            try {
+              const payload = await buildDashboardPayload();
+              lastKnownIconSpecs = collectIconSpecs(payload.serviceGroups);
+              if (lastKnownIconSpecs.length > 0) {
+                await iconService.syncIcons(lastKnownIconSpecs, { resetCooldown: true });
+              }
+            } catch {
+              // Swallow transient errors during periodic sync
+            }
+          })();
+        }, intervalMs);
+        timer.unref();
+      }
+    }
   });
 }
 

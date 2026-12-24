@@ -37,6 +37,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./bookmarks.yml:/data/bookmarks.yml:ro
+      - ./icons:/data/icons
 ```
 
 ### 方式二：使用 `docker run`
@@ -51,6 +52,7 @@ docker run -d \
   -e TZ=Asia/Shanghai \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro" \
+  -v "$(pwd)/icons:/data/icons" \
   ghcr.io/quietblade/traefik-nav:latest
 ```
 
@@ -70,6 +72,7 @@ docker run -d \
   -e TZ=Asia/Shanghai \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$(pwd)/bookmarks.yml:/data/bookmarks.yml:ro" \
+  -v "$(pwd)/icons:/data/icons" \
   traefiknav:latest
 ```
 
@@ -81,6 +84,7 @@ docker run -d \
 | --- | --- | --- | --- | --- |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | 只读 (`ro`) | 是 | 用于实时扫描运行中容器的 Traefik 标签，应用不会执行任何容器写操作 |
 | `/data/bookmarks.yml` | `./bookmarks.yml` | 只读 (`ro`) | 否 | 固定读取路径；文件不存在时自动忽略，修改文件后等待页面自动刷新（5 秒）即生效，无需重启容器 |
+| `/data/icons` | `./icons` | 读写（或只读） | 否 | 本地图标文件夹，存放用户自行上传的图标与 `homarr-labs/dashboard-icons` 反代理缓存；可用 `ICONS_DIR` 修改路径，若只读挂载则仅读取不写入 |
 
 ---
 
@@ -98,6 +102,8 @@ docker run -d \
 | `GOOGLE_SEARCH` | `https://www.google.com/search?q={query}` | 自定义 Google 搜索 URL 模板，必须使用 `http://` 或 `https://` 并包含 `{query}` 占位符 |
 | `BING_SEARCH` | `https://www.bing.com/search?q={query}` | 自定义 Bing 搜索 URL 模板，规则同上 |
 | `BAIDU_SEARCH` | `https://www.baidu.com/s?wd={query}` | 自定义 Baidu 搜索 URL 模板，规则同上 |
+| `ICONS_DIR` | `/data/icons` | 本地图标文件夹路径，存放用户上传图标（文件全名引用）与 `dashboard-icons` 缓存 |
+| `ICON_SYNC_INTERVAL_HOURS` | `24` | 后端定期增量同步 `homarr-labs/dashboard-icons` 的间隔（小时）；设为 `0` 完全关闭外网反代理与同步（纯离线模式） |
 
 > 书签文件路径已固定为 `/data/bookmarks.yml`，无需通过环境变量配置。
 
@@ -148,23 +154,27 @@ services:
     image: your-image
     labels:
       - "traefik.http.routers.wechat.rule=Host(`wechat.example.com`)"
-      # 可选：自定义分组（未设置时默认归入 traefik 分组）
-      - "homepage.group=测试分组"
+      # 可选：自定义分组（未设置时默认归入 traefik 分组；支持 {number}.{group} 权重排序，前端隐藏数字前缀）
+      - "homepage.group=1.测试分组"
       # 可选：自定义显示名称（未设置时默认使用路由名）
       - "homepage.name=微信"
       # 可选：自定义描述（未设置时默认显示域名）
       - "homepage.description=消息通知服务"
       # 可选：自定义跳转链接（仅支持 http:// 或 https://，会覆盖默认协议与端口拼接）
       - "homepage.href=https://baidu.com"
+      # 可选：自定义图标（支持本地上传文件全名如 mylogo.png，或 dashboard-icons 名称如 minio）
+      - "homepage.icon=wechat.png"
 ```
 
 - **卡片名称与描述**：默认提取路由名 `<name>` 与域名；配置 `homepage.name` 可覆盖标题，配置 `homepage.description` 可覆盖第二行副标题（未设置 `homepage.href` 时默认跳转 `https://<host>`）。
-- **自定义标签说明**：统一使用容器级标签 `homepage.group`、`homepage.name`、`homepage.description`、`homepage.href`（请勿在 `traefik.http.routers.*` 下添加自定义字段，Traefik Docker Provider 会报 `field not found` 并导致该容器路由解析失败）。`homepage.href` 仅允许 `http://` 或 `https://`，格式非法时会自动回退为 Traefik 域名地址。
+- **自定义标签说明**：统一使用容器级标签 `homepage.group`、`homepage.name`、`homepage.description`、`homepage.href`、`homepage.icon`（请勿在 `traefik.http.routers.*` 下添加自定义字段，Traefik Docker Provider 会报 `field not found` 并导致该容器路由解析失败）。`homepage.href` 仅允许 `http://` 或 `https://`，格式非法时会自动回退为 Traefik 域名地址。
+- **卡片图标与离线缓存**：浏览器永远只请求同源 `/api/icons/:spec`，**不直连外部 CDN**。仅当容器显式设置了 `homepage.icon` 时才会查找本地 `ICONS_DIR`（未设置或书签直接显示统一的 `Server` / `Globe` 占位图标，零额外请求）。用户上传到 `ICONS_DIR` 的图标直接写**文件全名**引用（如 `mylogo.png`）且永不被远程覆盖；本地未命中且未禁用外网时，后端自动反向代理 `homarr-labs/dashboard-icons` 并原子落盘缓存，无网络或 404 时静默回退占位图标，不影响页面使用。
 - **多域名与同域名多路由支持**：支持单条规则内的多个 Host（例如 `Host(\`a.example.com\`, \`b.example.com\`)` 或 `Host(...) || Host(...)`）。同一域名下存在多个路由（如 `aria` 与 `aria-rpc`）时都会保留展示；不含 `Path` / `PathPrefix` 的主路由会优先排在前面，带 `Path` / `PathPrefix` 的规则会自动拼接路径显示（例如 `/jsonrpc`）。
 - **跳过规则**：设置了 `traefik.enable=false` 的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如 `EXCLUDE_SERVICE=traefiknav,aria-rpc`）。
-- **自动分组优先级**：
-  1. `homepage.group` 标签
-  2. 默认统一归入 `traefik` 分组（不会按 Compose 项目名拆分成零散小分组）
+- **分组排序规则**：
+  1. **带数字前缀的自定义分组**（如 `1.DBS`、`2.数据库`、`10.Media`）：按数值升序排列，页面不显示数字和点号。`1.` 或 `1. `（点号后为空/空白）直接回退默认组 `traefik`；`1.a.b` 仅剥离首段显示为 `a.b`；`1.traefik`（全小写）不认权重、保持垫底；`1.Traefik`（区分大小写）允许作为独立自定义分组参与排序。
+  2. **无数字前缀的自定义分组**：排在有数字分组之后、`traefik` 之前，按 `zh-CN` 拼音与自然字母数字顺序排列（中文拼音组排在英文字母组之前；同名合并区分大小写并取最小数字权重）。
+  3. **默认分组 `traefik`**：固定垫底（所有 Docker 服务分组仍排在书签分组之前）。
 
 ---
 

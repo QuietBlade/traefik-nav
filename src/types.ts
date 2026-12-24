@@ -12,6 +12,7 @@ export interface ServiceItem {
   host: string;
   href: string;
   description?: string;
+  icon?: string;
   group: string;
   source: 'docker';
 }
