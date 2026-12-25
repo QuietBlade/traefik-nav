@@ -192,6 +192,10 @@ export function parseContainersToGroups(
       continue;
     }
 
+    if (Object.prototype.hasOwnProperty.call(labels, 'homepage.ignore')) {
+      continue;
+    }
+
     const parsedGroup = parseGroupLabel(labels['homepage.group']);
     const customName = labels['homepage.name']?.trim() || undefined;
     const customDescription = labels['homepage.description']?.trim() || undefined;

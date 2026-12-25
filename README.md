@@ -164,13 +164,15 @@ services:
       - "homepage.href=https://baidu.com"
       # 可选：自定义图标（支持本地上传文件全名如 mylogo.png，或 dashboard-icons 名称如 minio）
       - "homepage.icon=wechat.png"
+      # 可选：忽略该容器（只要存在 homepage.ignore 标签即忽略，不限取值）
+      # - "homepage.ignore=true"
 ```
 
 - **卡片名称与描述**：默认提取路由名 `<name>` 与域名；配置 `homepage.name` 可覆盖标题，配置 `homepage.description` 可覆盖第二行副标题（未设置 `homepage.href` 时默认跳转 `https://<host>`）。
-- **自定义标签说明**：统一使用容器级标签 `homepage.group`、`homepage.name`、`homepage.description`、`homepage.href`、`homepage.icon`（请勿在 `traefik.http.routers.*` 下添加自定义字段，Traefik Docker Provider 会报 `field not found` 并导致该容器路由解析失败）。`homepage.href` 仅允许 `http://` 或 `https://`，格式非法时会自动回退为 Traefik 域名地址。
+- **自定义标签说明**：统一使用容器级标签 `homepage.group`、`homepage.name`、`homepage.description`、`homepage.href`、`homepage.icon`、`homepage.ignore`（请勿在 `traefik.http.routers.*` 下添加自定义字段，Traefik Docker Provider 会报 `field not found` 并导致该容器路由解析失败）。`homepage.href` 仅允许 `http://` 或 `https://`，格式非法时会自动回退为 Traefik 域名地址。
 - **卡片图标与离线缓存**：浏览器永远只请求同源 `/api/icons/:spec`，**不直连外部 CDN**。仅当容器显式设置了 `homepage.icon` 时才会查找本地 `ICONS_DIR`（未设置或书签直接显示统一的 `Server` / `Globe` 占位图标，零额外请求）。用户上传到 `ICONS_DIR` 的图标直接写**文件全名**引用（如 `mylogo.png`）且永不被远程覆盖；本地未命中且未禁用外网时，后端自动反向代理 `homarr-labs/dashboard-icons` 并原子落盘缓存，无网络或 404 时静默回退占位图标，不影响页面使用。
 - **多域名与同域名多路由支持**：支持单条规则内的多个 Host（例如 `Host(\`a.example.com\`, \`b.example.com\`)` 或 `Host(...) || Host(...)`）。同一域名下存在多个路由（如 `aria` 与 `aria-rpc`）时都会保留展示；不含 `Path` / `PathPrefix` 的主路由会优先排在前面，带 `Path` / `PathPrefix` 的规则会自动拼接路径显示（例如 `/jsonrpc`）。
-- **跳过规则**：设置了 `traefik.enable=false` 的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如 `EXCLUDE_SERVICE=traefiknav,aria-rpc`）。
+- **跳过规则**：设置了 `traefik.enable=false` 或任意取值 `homepage.ignore` 标签（例如 `homepage.ignore=true`，只要存在该标签即忽略）的容器会被忽略；此外可通过 `EXCLUDE_SERVICE` 环境变量按路由名 `{service_name}` 排除指定服务（例如 `EXCLUDE_SERVICE=traefiknav,aria-rpc`）。
 - **分组排序规则**：
   1. **带数字前缀的自定义分组**（如 `1.DBS`、`2.数据库`、`10.Media`）：按数值升序排列，页面不显示数字和点号。`1.` 或 `1. `（点号后为空/空白）直接回退默认组 `traefik`；`1.a.b` 仅剥离首段显示为 `a.b`；`1.traefik`（全小写）不认权重、保持垫底；`1.Traefik`（区分大小写）允许作为独立自定义分组参与排序。
   2. **无数字前缀的自定义分组**：排在有数字分组之后、`traefik` 之前，按 `zh-CN` 拼音与自然字母数字顺序排列（中文拼音组排在英文字母组之前；同名合并区分大小写并取最小数字权重）。
